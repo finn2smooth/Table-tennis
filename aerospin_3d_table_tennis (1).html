@@ -1,0 +1,1891 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AeroSpin 3D — P2P Table Tennis</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- PeerJS for WebRTC P2P Multiplayer -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+        }
+        #game-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+        }
+        .glass-light {
+            background: rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35), inset 0 1px 0 rgba(255,255,255,0.25);
+            transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+        }
+        .btn-primary:hover {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+            box-shadow: 0 12px 24px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255,255,255,0.3);
+        }
+        .btn-primary:active {
+            transform: translateY(1px);
+        }
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            transition: background 0.15s ease, transform 0.12s ease;
+        }
+        .btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.14);
+            transform: translateY(-1px);
+        }
+        .btn-secondary:active {
+            transform: translateY(1px);
+        }
+        .pill-active {
+            background: rgba(59, 130, 246, 0.9);
+            color: #ffffff;
+            border-color: rgba(147, 197, 253, 0.6);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+        }
+        @keyframes popIn {
+            0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .animate-pop {
+            animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes speedFlash {
+            0% { opacity: 0; transform: translate(-50%, 6px) scale(0.9); }
+            15% { opacity: 1; transform: translate(-50%, 0) scale(1.04); }
+            80% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+            100% { opacity: 0; transform: translate(-50%, -6px) scale(0.95); }
+        }
+        .speed-badge-anim {
+            animation: speedFlash 1.4s ease forwards;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D WebGL Viewport -->
+    <div id="game-container"></div>
+
+    <!-- Top-left Toast Notification Container -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2"></div>
+
+    <!-- IN-GAME HUD (Hidden on Title Screen) -->
+    <div id="hud" class="fixed inset-x-0 top-0 z-20 pointer-events-none p-3 sm:p-5 hidden">
+        <div class="max-w-6xl mx-auto flex items-start justify-between gap-2">
+            
+            <!-- Left: Scoreboard -->
+            <div class="glass rounded-2xl px-3.5 py-2 sm:px-5 sm:py-2.5 flex items-center gap-3 sm:gap-5 pointer-events-auto">
+                <!-- Player 1 -->
+                <div class="flex items-center gap-2.5">
+                    <span id="p1-serve-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24] transition-opacity duration-200"></span>
+                    <div class="flex flex-col">
+                        <span id="p1-label" class="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-slate-300 leading-none">You</span>
+                        <span id="p1-score" class="text-xl sm:text-2xl font-extrabold text-white leading-tight tabular-nums">0</span>
+                    </div>
+                </div>
+
+                <div class="h-7 w-px bg-white/15"></div>
+
+                <!-- Player 2 -->
+                <div class="flex items-center gap-2.5">
+                    <div class="flex flex-col items-end">
+                        <span id="p2-label" class="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-slate-300 leading-none">AI</span>
+                        <span id="p2-score" class="text-xl sm:text-2xl font-extrabold text-white leading-tight tabular-nums">0</span>
+                    </div>
+                    <span id="p2-serve-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24] opacity-0 transition-opacity duration-200"></span>
+                </div>
+            </div>
+
+            <!-- Center: P2P Status Badge (Only visible in P2P mode) -->
+            <div id="p2p-hud-badge" class="hidden glass rounded-2xl px-3.5 py-2 pointer-events-auto flex items-center gap-2.5 text-xs sm:text-sm">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                <span class="text-slate-300 font-medium">Room</span>
+                <button id="hud-copy-room" class="font-mono font-bold tracking-wider text-white bg-white/10 hover:bg-white/20 px-2 py-0.5 rounded-lg transition cursor-pointer" title="Copy room code">------</button>
+                <span id="hud-ping" class="text-emerald-300 font-mono text-[11px] sm:text-xs">-- ms</span>
+            </div>
+
+            <!-- Right: Quick Controls -->
+            <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+                <button id="btn-mute" class="glass rounded-xl p-2 sm:p-2.5 text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer" title="Toggle Sound">
+                    <svg id="icon-sound-on" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"></path>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"></path>
+                    </svg>
+                    <svg id="icon-sound-off" class="w-4 h-4 sm:w-5 sm:h-5 hidden text-rose-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5z"></path>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M23 9l-6 6M17 9l6 6"></path>
+                    </svg>
+                </button>
+                <button id="btn-restart" class="glass rounded-xl p-2 sm:p-2.5 text-slate-200 hover:text-white hover:bg-white/10 transition cursor-pointer" title="Restart Match">
+                    <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                </button>
+                <button id="btn-menu" class="glass rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold text-slate-100 hover:bg-white/10 transition cursor-pointer">
+                    Menu
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dynamic Smash Speed Readout -->
+    <div id="speed-badge" class="fixed top-20 sm:top-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden">
+        <div class="glass rounded-full px-4 py-1 flex items-center gap-1.5 border border-amber-400/40 shadow-[0_0_20px_rgba(251,191,36,0.25)]">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+            <span id="speed-value" class="font-mono font-bold text-sm sm:text-base text-amber-300">84 km/h</span>
+        </div>
+    </div>
+
+    <!-- Center Action Prompt (Serve / Point / Deuce) -->
+    <div id="center-prompt" class="fixed bottom-10 sm:bottom-12 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden text-center">
+        <div id="center-prompt-text" class="glass rounded-full px-5 py-2 text-xs sm:text-sm font-semibold tracking-wide text-slate-100">
+            Click or Press Space to Serve
+        </div>
+    </div>
+
+    <!-- Control Hint Footer (In-game) -->
+    <div id="control-hint" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden text-[11px] text-slate-300/75 font-medium tracking-wide bg-slate-900/40 px-3 py-1 rounded-full">
+        Move mouse / drag to swing • Flick faster for power & spin
+    </div>
+
+    <!-- SHARED MUSIC (only while connected to a friend) -->
+    <div id="music-dock" class="hidden fixed bottom-20 right-3 flex flex-col items-end gap-2 text-xs" style="z-index:45">
+        <div id="music-panel" class="hidden glass rounded-2xl p-3 w-72 max-w-[calc(100vw-1.5rem)] flex flex-col gap-2">
+            <p id="music-empty" class="text-slate-300">Add a song and you'll both hear it.</p>
+            <ul id="music-list" class="max-h-40 overflow-y-auto"></ul>
+            <div class="flex gap-2">
+                <button id="music-add" class="btn-primary flex-1 rounded-lg py-2 font-bold cursor-pointer">Add songs</button>
+                <button id="music-pause" class="btn-secondary rounded-lg px-3 cursor-pointer disabled:opacity-40">Pause</button>
+                <button id="music-skip" class="btn-secondary rounded-lg px-3 cursor-pointer disabled:opacity-40">Skip</button>
+            </div>
+            <label class="flex items-center gap-2 text-slate-300">Volume
+                <input id="music-volume" type="range" min="0" max="100" value="50" class="flex-1">
+            </label>
+            <input id="music-file" type="file" accept="audio/*" multiple class="hidden">
+        </div>
+        <button id="music-unblock" class="hidden btn-primary rounded-xl px-3 py-2 font-bold cursor-pointer">Tap to hear the music</button>
+        <button id="music-toggle" class="glass rounded-xl px-3 py-2 font-semibold cursor-pointer">Music</button>
+    </div>
+
+    <!-- TITLE SCREEN OVERLAY -->
+    <div id="title-screen" class="fixed inset-0 z-30 flex items-center justify-center p-4">
+        <div class="glass rounded-3xl p-6 sm:p-8 w-full max-w-md animate-pop flex flex-col gap-5">
+            <!-- Brand Header -->
+            <div class="text-center space-y-1">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/15 border border-blue-400/30 text-blue-300 text-[11px] font-semibold uppercase tracking-widest mb-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
+                    WebGL 3D • P2P WebRTC
+                </div>
+                <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+                    AeroSpin <span class="text-blue-400">3D</span>
+                </h1>
+                <p class="text-xs sm:text-sm text-slate-300/85">
+                    Modern 3D table tennis with real spin physics & instant P2P play
+                </p>
+            </div>
+
+            <!-- Main Mode Selection Buttons -->
+            <div id="menu-main" class="flex flex-col gap-3">
+                <!-- AI Difficulty Selector -->
+                <div class="glass-light rounded-2xl p-3 flex flex-col gap-2">
+                    <div class="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-300 px-0.5">
+                        <span>AI Difficulty</span>
+                        <span id="diff-desc" class="text-blue-300 font-medium normal-case">Balanced rallies</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                        <button data-diff="easy" class="diff-btn rounded-xl py-1.5 text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/10 transition cursor-pointer">Easy</button>
+                        <button data-diff="medium" class="diff-btn pill-active rounded-xl py-1.5 text-xs font-semibold border border-white/10 transition cursor-pointer">Medium</button>
+                        <button data-diff="pro" class="diff-btn rounded-xl py-1.5 text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/10 transition cursor-pointer">Pro</button>
+                    </div>
+                </div>
+
+                <button id="btn-play-ai" class="btn-primary w-full rounded-2xl py-3.5 text-sm sm:text-base font-bold text-white cursor-pointer flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    Quick Play vs AI
+                </button>
+
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button id="btn-open-p2p" class="btn-secondary rounded-2xl py-3 text-xs sm:text-sm font-semibold text-white cursor-pointer flex items-center justify-center gap-1.5">
+                        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"></path>
+                        </svg>
+                        P2P Online
+                    </button>
+                    <button id="btn-play-local" class="btn-secondary rounded-2xl py-3 text-xs sm:text-sm font-semibold text-white cursor-pointer flex items-center justify-center gap-1.5">
+                        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                        </svg>
+                        Local 2-Player
+                    </button>
+                </div>
+
+                <!-- Ball Color Toggle -->
+                <div class="flex items-center justify-between px-1 pt-1 text-xs text-slate-400">
+                    <span>Match: First to 11 (win by 2)</span>
+                    <button id="btn-ball-color" class="flex items-center gap-1.5 text-slate-200 hover:text-white cursor-pointer transition">
+                        <span id="ball-swatch" class="w-3 h-3 rounded-full bg-white shadow"></span>
+                        <span id="ball-color-label">White Ball</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- P2P Multiplayer Panel -->
+            <div id="menu-p2p" class="hidden flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                    <button id="btn-p2p-back" class="text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                        Back
+                    </button>
+                    <span id="p2p-status-pill" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-700/80 text-slate-300">Ready</span>
+                </div>
+
+                <!-- Host Card -->
+                <div class="glass-light rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold uppercase tracking-wider text-white">Host a Room</span>
+                        <span class="text-[11px] text-slate-400">Player 1</span>
+                    </div>
+                    <button id="btn-host-room" class="btn-primary w-full rounded-xl py-2.5 text-xs sm:text-sm font-bold text-white cursor-pointer">
+                        Create Room Code
+                    </button>
+                    <div id="host-code-box" class="hidden flex items-center justify-between bg-slate-900/70 border border-white/15 rounded-xl px-3.5 py-2.5">
+                        <div class="flex flex-col">
+                            <span class="text-[10px] text-slate-400 uppercase tracking-wider">Share this code</span>
+                            <span id="host-room-code" class="font-mono text-xl font-extrabold tracking-widest text-amber-300">------</span>
+                        </div>
+                        <button id="btn-copy-code" class="bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer">
+                            Copy
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Join Card -->
+                <div class="glass-light rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold uppercase tracking-wider text-white">Join a Friend</span>
+                        <span class="text-[11px] text-slate-400">Player 2</span>
+                    </div>
+                    <div class="flex gap-2">
+                        <input id="join-code-input" type="text" maxlength="6" placeholder="ENTER CODE" class="flex-1 bg-slate-900/70 border border-white/15 rounded-xl px-3 py-2 text-center font-mono text-sm font-bold uppercase tracking-widest text-white placeholder-slate-500 focus:outline-none focus:border-blue-400">
+                        <button id="btn-join-room" class="btn-secondary rounded-xl px-4 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap">
+                            Join
+                        </button>
+                    </div>
+                </div>
+
+                <p class="text-[11px] text-slate-400 text-center leading-relaxed">
+                    Direct peer-to-peer WebRTC connection. Low latency, no server relays needed.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- MATCH OVER MODAL -->
+    <div id="gameover-screen" class="fixed inset-0 z-40 flex items-center justify-center p-4 hidden">
+        <div class="glass rounded-3xl p-6 sm:p-8 w-full max-w-sm text-center animate-pop space-y-5">
+            <div class="space-y-1">
+                <div id="winner-badge" class="inline-block px-3 py-1 rounded-full bg-amber-400/20 text-amber-300 text-[11px] font-bold uppercase tracking-widest">Match Complete</div>
+                <h2 id="winner-title" class="text-3xl font-extrabold text-white">You Win!</h2>
+                <p id="winner-score" class="text-lg font-mono font-bold text-slate-300">11 — 7</p>
+            </div>
+            <div class="flex flex-col gap-2.5">
+                <button id="btn-rematch" class="btn-primary w-full rounded-2xl py-3 text-sm font-bold text-white cursor-pointer">
+                    Play Again
+                </button>
+                <button id="btn-gameover-menu" class="btn-secondary w-full rounded-2xl py-3 text-sm font-semibold text-white cursor-pointer">
+                    Back to Menu
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        'use strict';
+
+        // ============================================================
+        // 1. CONSTANTS & ITTF TABLE DIMENSIONS (in meters)
+        // ============================================================
+        const TABLE_W = 1.525;
+        const TABLE_L = 2.74;
+        const TABLE_H = 0.76;
+        const TABLE_THICKNESS = 0.032;
+        const NET_H = 0.1525;
+        const NET_OVERHANG = 0.1525;
+        const BALL_R = 0.025; // slightly enlarged from 0.02m for crisp 3D readability
+        const PADDLE_R = 0.088;
+        const PADDLE_THICKNESS = 0.014;
+        const GRAVITY = -9.81;
+
+        const WIN_SCORE = 11;
+        const SUBSTEPS = 8;
+
+        // ============================================================
+        // 2. SYNTHESIZED WEB AUDIO ENGINE
+        // ============================================================
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            unlock() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) {
+                        this.ctx = new AudioCtx();
+                    }
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+
+            toggleMute() {
+                this.muted = !this.muted;
+                return this.muted;
+            }
+
+            // Crisp hollow "pock" sound for paddle hits
+            playPaddleHit(speed = 6) {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const intensity = Math.min(1, Math.max(0.2, speed / 14));
+
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                const baseFreq = 260 + intensity * 190;
+                osc.frequency.setValueAtTime(baseFreq * 1.45, now);
+                osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.55, now + 0.055);
+
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(0.28 * intensity, now + 0.004);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.07);
+
+                // Subtle snap noise
+                this.playNoiseBurst(0.018, 1200 + intensity * 1400, 0.14 * intensity);
+            }
+
+            // Sharp "tick" for table bounce
+            playTableBounce(speed = 3) {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const intensity = Math.min(1, Math.max(0.12, speed / 8));
+
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(920 + Math.random() * 80, now);
+                osc.frequency.exponentialRampToValueAtTime(340, now + 0.032);
+
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(0.18 * intensity, now + 0.002);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.042);
+            }
+
+            // Soft rattle for net clip
+            playNetHit() {
+                if (this.muted || !this.ctx) return;
+                this.playNoiseBurst(0.08, 650, 0.16);
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(180, now);
+                osc.frequency.exponentialRampToValueAtTime(95, now + 0.09);
+                gain.gain.setValueAtTime(0.12, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.1);
+            }
+
+            // Chime for scoring a point
+            playPoint(won = true) {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const freqs = won ? [523.25, 659.25] : [311.13, 246.94];
+                freqs.forEach((f, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(f, now + idx * 0.075);
+                    gain.gain.setValueAtTime(0.001, now + idx * 0.075);
+                    gain.gain.linearRampToValueAtTime(0.11, now + idx * 0.075 + 0.015);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.075 + 0.28);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + idx * 0.075);
+                    osc.stop(now + idx * 0.075 + 0.3);
+                });
+            }
+
+            playWinFanfare(won = true) {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const notes = won ? [523.25, 659.25, 783.99, 1046.5] : [392, 349.23, 311.13, 261.63];
+                notes.forEach((f, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    const t = now + i * 0.1;
+                    osc.frequency.setValueAtTime(f, t);
+                    gain.gain.setValueAtTime(0.001, t);
+                    gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(t);
+                    osc.stop(t + 0.48);
+                });
+            }
+
+            playNoiseBurst(duration, freq, volume) {
+                const sampleRate = this.ctx.sampleRate;
+                const length = Math.floor(sampleRate * duration);
+                const buffer = this.ctx.createBuffer(1, length, sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < length; i++) {
+                    data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+                }
+                const source = this.ctx.createBufferSource();
+                source.buffer = buffer;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = freq;
+                filter.Q.value = 1.6;
+
+                const gain = this.ctx.createGain();
+                gain.gain.value = volume;
+
+                source.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                source.start();
+            }
+        }
+
+        const sound = new SoundEngine();
+
+        // ============================================================
+        // 3. UI UTILITIES (TOASTS & CLIPBOARD)
+        // ============================================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            const colorClass = type === 'error' ? 'border-rose-400/40 text-rose-200' :
+                               type === 'success' ? 'border-emerald-400/40 text-emerald-200' :
+                               'border-white/15 text-slate-100';
+            el.className = `glass rounded-full px-4 py-1.5 text-xs font-semibold border ${colorClass} animate-pop`;
+            el.textContent = message;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+                el.style.opacity = '0';
+                el.style.transform = 'translateY(-6px)';
+                setTimeout(() => el.remove(), 260);
+            }, 2400);
+        }
+
+        function copyText(text) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast(`Copied room code: ${text}`, 'success');
+            } catch (e) {
+                showToast('Could not copy code', 'error');
+            }
+            document.body.removeChild(ta);
+        }
+
+        // ============================================================
+        // 4. PROCEDURAL TEXTURES
+        // ============================================================
+        function createTableTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 1792;
+            const ctx = canvas.getContext('2d');
+
+            // Matte navy-blue/slate playing surface
+            const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, '#13355b');
+            grad.addColorStop(0.5, '#173f6b');
+            grad.addColorStop(1, '#13355b');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Subtle matte grain
+            ctx.fillStyle = 'rgba(255,255,255,0.015)';
+            for (let i = 0; i < 6000; i++) {
+                ctx.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, 2, 2);
+            }
+
+            // Outer white boundary lines
+            ctx.strokeStyle = '#f8fafc';
+            ctx.lineWidth = 18;
+            ctx.strokeRect(9, 9, canvas.width - 18, canvas.height - 18);
+
+            // Center longitudinal line
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function createNetTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Subtle dark mesh grid
+            ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+            ctx.lineWidth = 1.5;
+            const step = 10;
+            for (let x = 0; x <= canvas.width; x += step) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y <= canvas.height; y += step) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+
+            // Crisp white top tape
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, canvas.width, 14);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            return tex;
+        }
+
+        function createFloorTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            // Modern minimalist dark slate studio floor
+            ctx.fillStyle = '#141c2e';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Subtle geometric grid lines
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+            ctx.lineWidth = 2;
+            for (let i = 0; i <= 512; i += 64) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, 512);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(512, i);
+                ctx.stroke();
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(16, 16);
+            return tex;
+        }
+
+        // ============================================================
+        // 5. THREE.JS SCENE SETUP
+        // ============================================================
+        const container = document.getElementById('game-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a);
+        scene.fog = new THREE.Fog(0x0f172a, 6.5, 16);
+
+        const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.05, 50);
+        camera.position.set(0, 1.55, 2.72);
+        camera.lookAt(0, TABLE_H + 0.05, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
+        container.appendChild(renderer.domElement);
+
+        // Lighting
+        const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.72);
+        scene.add(hemiLight);
+
+        const spotLight = new THREE.DirectionalLight(0xffffff, 1.15);
+        spotLight.position.set(1.6, 4.6, 2.0);
+        spotLight.castShadow = true;
+        spotLight.shadow.mapSize.width = 2048;
+        spotLight.shadow.mapSize.height = 2048;
+        spotLight.shadow.camera.near = 1;
+        spotLight.shadow.camera.far = 10;
+        const d = 2.6;
+        spotLight.shadow.camera.left = -d;
+        spotLight.shadow.camera.right = d;
+        spotLight.shadow.camera.top = d;
+        spotLight.shadow.camera.bottom = -d;
+        spotLight.shadow.bias = -0.0005;
+        scene.add(spotLight);
+
+        const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.42);
+        rimLight.position.set(-2.2, 2.4, -2.5);
+        scene.add(rimLight);
+
+        // Floor
+        const floorGeo = new THREE.PlaneGeometry(24, 24);
+        const floorMat = new THREE.MeshStandardMaterial({
+            map: createFloorTexture(),
+            roughness: 0.72,
+            metalness: 0.12
+        });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // Build Table
+        function buildTable() {
+            const group = new THREE.Group();
+
+            // Tabletop
+            const topGeo = new THREE.BoxGeometry(TABLE_W, TABLE_THICKNESS, TABLE_L);
+            const sideMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.25 });
+            const topSurfaceMat = new THREE.MeshStandardMaterial({
+                map: createTableTexture(),
+                roughness: 0.42,
+                metalness: 0.06
+            });
+            const materials = [sideMat, sideMat, topSurfaceMat, sideMat, sideMat, sideMat];
+            const topMesh = new THREE.Mesh(topGeo, materials);
+            topMesh.position.y = TABLE_H - TABLE_THICKNESS / 2;
+            topMesh.receiveShadow = true;
+            topMesh.castShadow = true;
+            group.add(topMesh);
+
+            // Undercarriage apron frame
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.5 });
+            const frameGeo = new THREE.BoxGeometry(TABLE_W - 0.14, 0.07, TABLE_L - 0.18);
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+            frame.position.y = TABLE_H - TABLE_THICKNESS - 0.035;
+            frame.castShadow = true;
+            group.add(frame);
+
+            // 4 metal legs
+            const legGeo = new THREE.BoxGeometry(0.055, TABLE_H - TABLE_THICKNESS, 0.055);
+            const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.65 });
+            const lx = TABLE_W / 2 - 0.16;
+            const lz = TABLE_L / 2 - 0.28;
+            [[-lx, -lz], [lx, -lz], [-lx, lz], [lx, lz]].forEach(([x, z]) => {
+                const leg = new THREE.Mesh(legGeo, legMat);
+                leg.position.set(x, (TABLE_H - TABLE_THICKNESS) / 2, z);
+                leg.castShadow = true;
+                leg.receiveShadow = true;
+                group.add(leg);
+            });
+
+            // Horizontal crossbars between legs
+            const barMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.6 });
+            const barGeoX = new THREE.BoxGeometry(lx * 2, 0.035, 0.035);
+            [-lz, lz].forEach(z => {
+                const bar = new THREE.Mesh(barGeoX, barMat);
+                bar.position.set(0, 0.26, z);
+                group.add(bar);
+            });
+
+            // Net mesh
+            const netW = TABLE_W + NET_OVERHANG * 2;
+            const netGeo = new THREE.PlaneGeometry(netW, NET_H);
+            const netMat = new THREE.MeshStandardMaterial({
+                map: createNetTexture(),
+                transparent: true,
+                opacity: 0.92,
+                side: THREE.DoubleSide,
+                roughness: 0.8
+            });
+            const netMesh = new THREE.Mesh(netGeo, netMat);
+            netMesh.position.set(0, TABLE_H + NET_H / 2, 0);
+            netMesh.castShadow = true;
+            group.add(netMesh);
+
+            // Metal Net Posts
+            const postGeo = new THREE.CylinderGeometry(0.012, 0.012, NET_H + 0.04, 12);
+            const postMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.85 });
+            [-netW / 2, netW / 2].forEach(x => {
+                const post = new THREE.Mesh(postGeo, postMat);
+                post.position.set(x, TABLE_H + NET_H / 2 - 0.01, 0);
+                post.castShadow = true;
+                group.add(post);
+            });
+
+            scene.add(group);
+        }
+        buildTable();
+
+        // Build Realistic 3D Paddle
+        function buildPaddle(isPlayer1 = true) {
+            const group = new THREE.Group();
+
+            // Wooden blade core
+            const bladeGeo = new THREE.CylinderGeometry(PADDLE_R, PADDLE_R, PADDLE_THICKNESS, 32);
+            bladeGeo.rotateX(Math.PI / 2);
+            const woodMat = new THREE.MeshStandardMaterial({ color: 0xd9b382, roughness: 0.65 });
+            const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.55 });
+            const blackMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.55 });
+
+            // Three-layer look: red front, wood edge, black back
+            const mats = isPlayer1 ? [woodMat, redMat, blackMat] : [woodMat, blackMat, redMat];
+            const blade = new THREE.Mesh(bladeGeo, mats);
+            blade.castShadow = true;
+            group.add(blade);
+
+            // Contoured wooden handle
+            const handleGeo = new THREE.CylinderGeometry(0.016, 0.022, 0.11, 16);
+            const handleMat = new THREE.MeshStandardMaterial({ color: 0xc89d66, roughness: 0.6 });
+            const handle = new THREE.Mesh(handleGeo, handleMat);
+            handle.position.set(0, -PADDLE_R - 0.032, 0);
+            handle.castShadow = true;
+            group.add(handle);
+
+            // Subtle collar ring
+            const collarGeo = new THREE.CylinderGeometry(0.019, 0.019, 0.014, 16);
+            const collarMat = new THREE.MeshStandardMaterial({ color: isPlayer1 ? 0x3b82f6 : 0xf43f5e, roughness: 0.4 });
+            const collar = new THREE.Mesh(collarGeo, collarMat);
+            collar.position.set(0, -PADDLE_R + 0.012, 0);
+            group.add(collar);
+
+            scene.add(group);
+            return group;
+        }
+
+        const p1PaddleMesh = buildPaddle(true);
+        const p2PaddleMesh = buildPaddle(false);
+
+        // Ping Pong Ball
+        const ballGeo = new THREE.SphereGeometry(BALL_R, 24, 24);
+        const ballMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.22,
+            metalness: 0.02,
+            emissive: 0x222222,
+            emissiveIntensity: 0.2
+        });
+        const ballMesh = new THREE.Mesh(ballGeo, ballMat);
+        ballMesh.castShadow = true;
+        scene.add(ballMesh);
+
+        // Dedicated Dynamic Shadow Disc directly beneath ball (crucial for 3D depth!)
+        const shadowDiscGeo = new THREE.CircleGeometry(BALL_R * 1.15, 20);
+        shadowDiscGeo.rotateX(-Math.PI / 2);
+        const shadowDiscMat = new THREE.MeshBasicMaterial({
+            color: 0x000000,
+            transparent: true,
+            opacity: 0.45,
+            depthWrite: false
+        });
+        const ballShadowDisc = new THREE.Mesh(shadowDiscGeo, shadowDiscMat);
+        scene.add(ballShadowDisc);
+
+        // Motion Trail Spheres
+        const TRAIL_COUNT = 10;
+        const trailMeshes = [];
+        for (let i = 0; i < TRAIL_COUNT; i++) {
+            const tMat = new THREE.MeshBasicMaterial({
+                color: 0x93c5fd,
+                transparent: true,
+                opacity: 0,
+                depthWrite: false
+            });
+            const tMesh = new THREE.Mesh(ballGeo, tMat);
+            const scale = 1 - (i / TRAIL_COUNT) * 0.55;
+            tMesh.scale.setScalar(scale);
+            scene.add(tMesh);
+            trailMeshes.push(tMesh);
+        }
+        const trailHistory = [];
+
+        // Bounce Ripple Rings on Table
+        const ripples = [];
+        function spawnBounceRipple(x, z) {
+            const ringGeo = new THREE.RingGeometry(0.015, 0.028, 28);
+            ringGeo.rotateX(-Math.PI / 2);
+            const ringMat = new THREE.MeshBasicMaterial({
+                color: 0xf8fafc,
+                transparent: true,
+                opacity: 0.75,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.position.set(x, TABLE_H + 0.002, z);
+            scene.add(ring);
+            ripples.push({ mesh: ring, age: 0 });
+        }
+
+        // ============================================================
+        // 6. GAME STATE & PHYSICS
+        // ============================================================
+        let gameMode = 'title'; // 'title', 'ai', 'local', 'p2p'
+        let aiDifficulty = 'medium'; // 'easy', 'medium', 'pro'
+        let isOrangeBall = false;
+
+        let scores = [0, 0];
+        let server = 0; // 0 = P1, 1 = P2
+        let rallyState = 'serve_ready'; // 'serve_ready', 'playing', 'point_pause', 'gameover'
+        let lastHitter = -1; // 0 or 1
+        let bouncesOnSide = [0, 0];
+        let pauseTimer = 0;
+        let hitCooldown = 0;
+        let titleAngle = 0;
+
+        // Ball Physics
+        const ballPos = new THREE.Vector3(0, TABLE_H + 0.28, TABLE_L / 2 - 0.15);
+        const ballVel = new THREE.Vector3(0, 0, 0);
+        const ballSpin = new THREE.Vector3(0, 0, 0); // rad/s (x=topspin/backspin, y=sidespin)
+
+        // Paddles
+        const p1Pos = new THREE.Vector3(0, TABLE_H + 0.22, TABLE_L / 2 + 0.12);
+        const p1Target = new THREE.Vector3(0, TABLE_H + 0.22, TABLE_L / 2 + 0.12);
+        const p1Vel = new THREE.Vector3();
+
+        const p2Pos = new THREE.Vector3(0, TABLE_H + 0.22, -TABLE_L / 2 - 0.12);
+        const p2Target = new THREE.Vector3(0, TABLE_H + 0.22, -TABLE_L / 2 - 0.12);
+        const p2Vel = new THREE.Vector3();
+
+        // Keyboard state for Local 2P
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (e.code === 'Space' && rallyState === 'serve_ready' && gameMode !== 'title') {
+                e.preventDefault();
+                triggerServe();
+            }
+        });
+        window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+        // Pointer control for P1 (Mouse / Touch)
+        let pointerActive = false;
+        let pointerNormX = 0;
+        let pointerNormY = 0;
+
+        function updatePointerFromEvent(clientX, clientY) {
+            pointerNormX = (clientX / window.innerWidth) * 2 - 1;
+            pointerNormY = -((clientY / window.innerHeight) * 2 - 1);
+            pointerActive = true;
+        }
+
+        renderer.domElement.addEventListener('mousemove', e => {
+            if (gameMode === 'ai' || gameMode === 'p2p') {
+                updatePointerFromEvent(e.clientX, e.clientY);
+            }
+        });
+
+        renderer.domElement.addEventListener('mousedown', e => {
+            sound.unlock();
+            if (gameMode === 'ai' || gameMode === 'p2p') {
+                updatePointerFromEvent(e.clientX, e.clientY);
+                if (rallyState === 'serve_ready') {
+                    triggerServe();
+                }
+            }
+        });
+
+        renderer.domElement.addEventListener('touchstart', e => {
+            sound.unlock();
+            if (e.touches.length > 0 && (gameMode === 'ai' || gameMode === 'p2p')) {
+                updatePointerFromEvent(e.touches[0].clientX, e.touches[0].clientY);
+                if (rallyState === 'serve_ready') {
+                    triggerServe();
+                }
+            }
+        }, { passive: true });
+
+        renderer.domElement.addEventListener('touchmove', e => {
+            if (e.touches.length > 0 && (gameMode === 'ai' || gameMode === 'p2p')) {
+                updatePointerFromEvent(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        // ============================================================
+        // SHARED MUSIC (second data channel; the host owns the queue)
+        // ============================================================
+        const Music = (() => {
+            const CHUNK = 12 * 1024, MAX_BYTES = 30 * 1024 * 1024;
+            const $ = id => document.getElementById(id);
+            const audio = new Audio();
+            audio.volume = 0.5;
+
+            let ch = null, queue = [], paused = false, loadedId = null, latency = 0;
+            let outbox = Promise.resolve(), session = 0;
+            const files = new Map();     // id -> local object URL
+            const incoming = new Map();  // id -> partial download
+            const sending = new Map();   // id -> percent sent
+            const peerHas = new Set();   // host: songs the guest has
+            const dead = new Set();      // skipped or removed songs
+
+            const send = msg => { if (ch && ch.open) ch.send(msg); };
+
+            function reset() {
+                session++;
+                if (ch) { try { ch.close(); } catch (e) {} ch = null; }
+                audio.pause();
+                audio.removeAttribute('src');
+                files.forEach(url => URL.revokeObjectURL(url));
+                [files, incoming, sending, peerHas, dead].forEach(c => c.clear());
+                queue = []; paused = false; loadedId = null; outbox = Promise.resolve();
+                $('music-dock').classList.add('hidden');
+                $('music-panel').classList.add('hidden');
+                $('music-unblock').classList.add('hidden');
+                render();
+            }
+
+            function attach(channel) {
+                ch = channel;
+                channel.on('open', () => { $('music-dock').classList.remove('hidden'); broadcast(); });
+                channel.on('data', onData);
+            }
+
+            function play() {
+                audio.play()
+                    .then(() => $('music-unblock').classList.add('hidden'))
+                    .catch(err => {
+                        if (err && err.name === 'NotAllowedError') $('music-unblock').classList.remove('hidden');
+                    });
+            }
+
+            function load(id) {
+                loadedId = id;
+                audio.src = files.get(id);
+            }
+
+            function unload() {
+                audio.pause();
+                audio.removeAttribute('src');
+                loadedId = null;
+                $('music-unblock').classList.add('hidden');
+            }
+
+            // Host: start the front song once both players have it
+            function step() {
+                if (!isHost) return;
+                const head = queue[0];
+                if (head && loadedId !== head.id && files.has(head.id) && peerHas.has(head.id)) {
+                    load(head.id);
+                    if (!paused) play();
+                }
+                broadcast();
+            }
+
+            function broadcast() {
+                if (!isHost) return;
+                const started = !!queue[0] && loadedId === queue[0].id;
+                send({ m: 'state', queue, paused, started, live: started && !audio.paused,
+                       time: started ? audio.currentTime : 0 });
+                render();
+            }
+
+            function drop(id) {
+                dead.add(id);
+                incoming.delete(id);
+                if (loadedId === id) unload();
+                if (files.has(id)) { URL.revokeObjectURL(files.get(id)); files.delete(id); }
+            }
+
+            function next(id) {
+                if (!queue[0] || queue[0].id !== id) return;
+                queue.shift();
+                drop(id);
+                paused = false;
+                step();
+            }
+
+            function command(cmd) {
+                const head = queue[0];
+                if (!head) return;
+                if (!isHost) { send({ m: 'cmd', cmd, id: head.id }); return; }
+                if (cmd === 'skip') { next(head.id); return; }
+                paused = !paused;
+                if (loadedId === head.id) { if (paused) audio.pause(); else play(); }
+                broadcast();
+            }
+
+            // Guest: follow the host
+            function follow(s) {
+                const keep = new Set(s.queue.map(t => t.id));
+                queue.forEach(t => { if (!keep.has(t.id)) drop(t.id); });
+                queue = s.queue;
+                paused = s.paused;
+                const head = queue[0];
+                if (head && s.started && files.has(head.id)) {
+                    if (loadedId !== head.id) load(head.id);
+                    const target = s.time + (s.live ? latency : 0);
+                    const finished = audio.duration && target >= audio.duration - 0.5;
+                    if (!finished && (s.live || paused) && Math.abs(audio.currentTime - target) > 0.35) {
+                        audio.currentTime = target;
+                    }
+                    if (paused) audio.pause();
+                    else if (audio.paused && !finished) play();
+                }
+                render();
+            }
+
+            function onData(d) {
+                if (!d || !d.m) return;
+                if (d.m === 'add' && d.track.size <= MAX_BYTES) {
+                    if (dead.has(d.track.id)) return;
+                    incoming.set(d.track.id, { track: d.track, parts: [], got: 0 });
+                    if (isHost) { queue.push(d.track); peerHas.add(d.track.id); broadcast(); }
+                } else if (d.m === 'chunk') {
+                    const f = incoming.get(d.id);
+                    if (!f) return;
+                    f.parts[d.i] = d.data;
+                    if (++f.got < f.track.total) return;
+                    files.set(d.id, URL.createObjectURL(new Blob(f.parts, { type: f.track.type })));
+                    incoming.delete(d.id);
+                    if (isHost) step(); else { send({ m: 'have', id: d.id }); render(); }
+                } else if (d.m === 'have' && isHost) {
+                    peerHas.add(d.id);
+                    step();
+                } else if (d.m === 'cmd' && isHost) {
+                    if (queue[0] && queue[0].id === d.id) command(d.cmd);
+                } else if (d.m === 'state' && !isHost) {
+                    follow(d);
+                }
+            }
+
+            async function transfer(file, track, mine) {
+                if (mine !== session || dead.has(track.id)) return;
+                send({ m: 'add', track });
+                for (let i = 0; i < track.total; i++) {
+                    const data = await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer();
+                    // Wait while the channel is backed up
+                    while (ch && ch.open && ((ch.dataChannel && ch.dataChannel.bufferedAmount > 512 * 1024) || ch.bufferSize > 0)) {
+                        await new Promise(r => setTimeout(r, 30));
+                    }
+                    if (mine !== session || dead.has(track.id) || !ch || !ch.open) break;
+                    send({ m: 'chunk', id: track.id, i, data });
+                    const pct = Math.round((i + 1) / track.total * 100);
+                    if (pct !== sending.get(track.id)) { sending.set(track.id, pct); render(); }
+                }
+                sending.delete(track.id);
+                render();
+            }
+
+            function addFiles(list) {
+                for (const file of list) {
+                    if (!ch || !ch.open) return;
+                    if (!/^audio\//.test(file.type) && !/\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(file.name)) {
+                        showToast(`${file.name} isn't an audio file`, 'error');
+                        continue;
+                    }
+                    if (!file.size || file.size > MAX_BYTES) {
+                        showToast(`${file.name} must be under 30 MB`, 'error');
+                        continue;
+                    }
+                    const track = {
+                        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+                        name: file.name.replace(/\.[^.]+$/, ''),
+                        type: file.type, size: file.size, total: Math.ceil(file.size / CHUNK)
+                    };
+                    files.set(track.id, URL.createObjectURL(file));
+                    sending.set(track.id, 0);
+                    if (isHost) { queue.push(track); broadcast(); }
+                    const mine = session;
+                    outbox = outbox.then(() => transfer(file, track, mine)).catch(() => {
+                        showToast('Could not send ' + track.name, 'error');
+                    });
+                }
+            }
+
+            function render() {
+                const list = $('music-list');
+                list.textContent = '';
+                queue.forEach((t, i) => {
+                    const row = document.createElement('li');
+                    row.className = 'flex justify-between gap-2 py-1 ' + (i === 0 ? 'text-white font-semibold' : 'text-slate-300');
+                    const name = document.createElement('span');
+                    name.className = 'truncate';
+                    name.textContent = t.name;
+                    const note = document.createElement('span');
+                    note.className = 'shrink-0 text-slate-400';
+                    const part = incoming.get(t.id);
+                    note.textContent = sending.has(t.id) ? `Sending ${sending.get(t.id)}%`
+                        : part ? `Receiving ${Math.round(part.got / part.track.total * 100)}%`
+                        : i === 0 ? (loadedId !== t.id ? 'Loading' : paused ? 'Paused' : 'Playing') : 'Next up';
+                    row.append(name, note);
+                    list.appendChild(row);
+                });
+                $('music-empty').classList.toggle('hidden', queue.length > 0);
+                $('music-pause').textContent = paused ? 'Play' : 'Pause';
+                $('music-pause').disabled = $('music-skip').disabled = !queue.length;
+            }
+
+            audio.addEventListener('ended', () => { if (isHost) next(loadedId); });
+            audio.addEventListener('error', () => {
+                if (!loadedId || !audio.getAttribute('src')) return;
+                showToast("This browser can't play that song", 'error');
+                if (isHost) next(loadedId);
+            });
+            setInterval(() => { if (isHost && queue.length) broadcast(); }, 2000);
+
+            // Blur after clicks so Space still serves instead of pressing a button
+            const click = (id, fn) => $(id).addEventListener('click', e => { e.currentTarget.blur(); fn(); });
+            click('music-toggle', () => $('music-panel').classList.toggle('hidden'));
+            click('music-add', () => $('music-file').click());
+            click('music-pause', () => command('pause'));
+            click('music-skip', () => command('skip'));
+            click('music-unblock', () => { if (!paused) play(); });
+            $('music-file').addEventListener('change', e => { addFiles([...e.target.files]); e.target.value = ''; });
+            $('music-volume').addEventListener('input', e => { audio.volume = e.target.value / 100; });
+
+            return {
+                attach, reset,
+                setMuted: m => { audio.muted = m; },
+                setLatency: rtt => { latency = rtt / 2000; }
+            };
+        })();
+
+        // ============================================================
+        // 7. PEERJS P2P MULTIPLAYER
+        // ============================================================
+        let peer = null;
+        let conn = null;
+        let isHost = false;
+        let p2pRoomCode = '';
+        let pingTimer = null;
+        let lastPingSent = 0;
+        let p2pConnected = false;
+
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code;
+        }
+
+        function setP2PStatus(text, isOk = false) {
+            const pill = document.getElementById('p2p-status-pill');
+            pill.textContent = text;
+            pill.className = isOk
+                ? 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300'
+                : 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-700/80 text-slate-300';
+        }
+
+        function cleanupP2P() {
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = null;
+            if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+            if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+            p2pConnected = false;
+            Music.reset();
+            document.getElementById('p2p-hud-badge').classList.add('hidden');
+        }
+
+        function setupDataConnection(connection) {
+            conn = connection;
+            conn.on('open', () => {
+                p2pConnected = true;
+                setP2PStatus('Connected!', true);
+                showToast('Peer connected! Starting match...', 'success');
+
+                // Start ping loop
+                pingTimer = setInterval(() => {
+                    if (conn && conn.open) {
+                        lastPingSent = performance.now();
+                        conn.send({ type: 'ping', t: lastPingSent });
+                    }
+                }, 1500);
+
+                startMatch('p2p');
+                // The joining player opens the music channel
+                if (!isHost) Music.attach(peer.connect(conn.peer, { label: 'music', reliable: true }));
+            });
+
+            conn.on('data', data => {
+                if (!data || !data.type) return;
+                if (data.type === 'ping') {
+                    conn.send({ type: 'pong', t: data.t });
+                } else if (data.type === 'pong') {
+                    const rtt = Math.round(performance.now() - data.t);
+                    document.getElementById('hud-ping').textContent = `${rtt} ms`;
+                    Music.setLatency(rtt);
+                } else if (data.type === 'paddle') {
+                    // Opponent paddle mirrored onto far side
+                    p2Target.set(-data.x, data.y, -data.z);
+                } else if (data.type === 'ball') {
+                    ballPos.set(-data.px, data.py, -data.pz);
+                    ballVel.set(-data.vx, data.vy, -data.vz);
+                    ballSpin.set(-data.sx, -data.sy, -data.sz);
+                    rallyState = data.rallyState || 'playing';
+                    lastHitter = data.hitter === 0 ? 1 : 0;
+                    bouncesOnSide = [data.b1, data.b0];
+                    if (data.speedKmh) showSmashSpeed(data.speedKmh);
+                    sound.playPaddleHit(Math.hypot(data.vx, data.vy, data.vz));
+                } else if (data.type === 'score') {
+                    scores = [data.s1, data.s0];
+                    server = data.server === 0 ? 1 : 0;
+                    rallyState = data.rallyState;
+                    updateHUD();
+                    if (rallyState === 'gameover') showGameOver();
+                } else if (data.type === 'restart') {
+                    resetMatchState(false);
+                }
+            });
+
+            conn.on('close', () => {
+                p2pConnected = false;
+                showToast('Opponent disconnected', 'error');
+                returnToMenu();
+            });
+        }
+
+        function hostP2PRoom() {
+            cleanupP2P();
+            isHost = true;
+            p2pRoomCode = generateRoomCode();
+            setP2PStatus('Creating room...');
+            peer = new Peer('aerospin-' + p2pRoomCode.toLowerCase());
+            peer.on('open', () => {
+                document.getElementById('host-room-code').textContent = p2pRoomCode;
+                document.getElementById('host-code-box').classList.remove('hidden');
+                setP2PStatus('Waiting for friend...');
+            });
+            peer.on('connection', connection => {
+                if (connection.label !== 'music') setupDataConnection(connection);
+                else if (conn && connection.peer === conn.peer) Music.attach(connection);
+            });
+            peer.on('error', err => {
+                setP2PStatus('Error');
+                showToast('Could not create room: ' + (err.type || 'network error'), 'error');
+            });
+        }
+
+        function joinP2PRoom() {
+            const code = document.getElementById('join-code-input').value.trim().toUpperCase();
+            if (code.length < 4) {
+                showToast('Please enter a valid room code', 'error');
+                return;
+            }
+            cleanupP2P();
+            isHost = false;
+            p2pRoomCode = code;
+            setP2PStatus('Connecting...');
+            peer = new Peer();
+            peer.on('open', () => {
+                const c = peer.connect('aerospin-' + code.toLowerCase(), { reliable: true });
+                setupDataConnection(c);
+            });
+            peer.on('error', () => {
+                setP2PStatus('Not found');
+                showToast('Room not found or unreachable', 'error');
+            });
+        }
+
+        // ============================================================
+        // 8. MATCH RULES & SERVING
+        // ============================================================
+        function updateHUD() {
+            document.getElementById('p1-score').textContent = scores[0];
+            document.getElementById('p2-score').textContent = scores[1];
+            document.getElementById('p1-serve-dot').style.opacity = server === 0 ? '1' : '0';
+            document.getElementById('p2-serve-dot').style.opacity = server === 1 ? '1' : '0';
+
+            const prompt = document.getElementById('center-prompt');
+            const promptText = document.getElementById('center-prompt-text');
+            if (rallyState === 'serve_ready') {
+                prompt.classList.remove('hidden');
+                if (gameMode === 'ai' && server === 1) {
+                    promptText.textContent = 'AI Serving...';
+                } else if (gameMode === 'p2p' && server === 1) {
+                    promptText.textContent = 'Opponent Serving...';
+                } else {
+                    promptText.textContent = (gameMode === 'local')
+                        ? `Player ${server + 1} Serve — Press Space`
+                        : 'Click / Tap or Press Space to Serve';
+                }
+            } else {
+                prompt.classList.add('hidden');
+            }
+        }
+
+        function showSmashSpeed(kmh) {
+            if (kmh < 42) return;
+            const badge = document.getElementById('speed-badge');
+            document.getElementById('speed-value').textContent = `${Math.round(kmh)} km/h`;
+            badge.classList.remove('hidden', 'speed-badge-anim');
+            void badge.offsetWidth;
+            badge.classList.add('speed-badge-anim');
+        }
+
+        function positionBallForServe() {
+            bouncesOnSide = [0, 0];
+            lastHitter = -1;
+            ballVel.set(0, 0, 0);
+            ballSpin.set(0, 0, 0);
+            trailHistory.length = 0;
+
+            if (server === 0) {
+                ballPos.set(p1Pos.x * 0.4, TABLE_H + 0.34, TABLE_L / 2 - 0.14);
+            } else {
+                ballPos.set(p2Pos.x * 0.4, TABLE_H + 0.34, -TABLE_L / 2 + 0.14);
+            }
+            rallyState = 'serve_ready';
+            updateHUD();
+
+            if (gameMode === 'ai' && server === 1) {
+                setTimeout(() => {
+                    if (rallyState === 'serve_ready' && server === 1 && gameMode === 'ai') {
+                        triggerServe();
+                    }
+                }, 850);
+            }
+        }
+
+        function triggerServe() {
+            if (rallyState !== 'serve_ready') return;
+            if (gameMode === 'p2p' && server !== 0) return;
+
+            rallyState = 'playing';
+            lastHitter = server;
+            bouncesOnSide = [0, 0];
+            hitCooldown = 0.25;
+
+            const dirZ = server === 0 ? -1 : 1;
+            const aimX = (Math.random() - 0.5) * 0.7;
+            ballVel.set(aimX, 1.35, dirZ * 4.4);
+            ballSpin.set(dirZ * -8, 0, 0); // subtle topspin
+            sound.playPaddleHit(6.5);
+            updateHUD();
+
+            if (gameMode === 'p2p' && conn && conn.open) {
+                conn.send({
+                    type: 'ball',
+                    px: ballPos.x, py: ballPos.y, pz: ballPos.z,
+                    vx: ballVel.x, vy: ballVel.y, vz: ballVel.z,
+                    sx: ballSpin.x, sy: ballSpin.y, sz: ballSpin.z,
+                    rallyState: 'playing',
+                    hitter: 0, b0: 0, b1: 0
+                });
+            }
+        }
+
+        function awardPoint(winner) {
+            if (rallyState === 'point_pause' || rallyState === 'gameover') return;
+            scores[winner]++;
+            sound.playPoint(winner === 0);
+
+            // Check win condition (first to 11, win by 2)
+            const diff = Math.abs(scores[0] - scores[1]);
+            if ((scores[0] >= WIN_SCORE || scores[1] >= WIN_SCORE) && diff >= 2) {
+                rallyState = 'gameover';
+                updateHUD();
+                showGameOver();
+            } else {
+                // Service alternates every 2 points (every 1 point at deuce 10-10)
+                const total = scores[0] + scores[1];
+                if (scores[0] >= 10 && scores[1] >= 10) {
+                    server = 1 - server;
+                } else if (total % 2 === 0) {
+                    server = 1 - server;
+                }
+                rallyState = 'point_pause';
+                pauseTimer = 1.1;
+                updateHUD();
+            }
+
+            if (gameMode === 'p2p' && conn && conn.open) {
+                conn.send({
+                    type: 'score',
+                    s0: scores[0], s1: scores[1],
+                    server,
+                    rallyState
+                });
+            }
+        }
+
+        function showGameOver() {
+            const p1Won = scores[0] > scores[1];
+            sound.playWinFanfare(p1Won);
+            const screen = document.getElementById('gameover-screen');
+            document.getElementById('winner-title').textContent =
+                gameMode === 'local' ? (p1Won ? 'Player 1 Wins!' : 'Player 2 Wins!') :
+                (p1Won ? 'You Win!' : 'Opponent Wins');
+            document.getElementById('winner-score').textContent = `${scores[0]} — ${scores[1]}`;
+            screen.classList.remove('hidden');
+        }
+
+        function resetMatchState(sendNet = true) {
+            scores = [0, 0];
+            server = 0;
+            document.getElementById('gameover-screen').classList.add('hidden');
+            positionBallForServe();
+            if (sendNet && gameMode === 'p2p' && conn && conn.open) {
+                conn.send({ type: 'restart' });
+            }
+        }
+
+        function startMatch(mode) {
+            sound.unlock();
+            gameMode = mode;
+            document.getElementById('title-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('control-hint').classList.remove('hidden');
+
+            document.getElementById('p1-label').textContent = mode === 'local' ? 'P1 (WASD)' : 'You';
+            document.getElementById('p2-label').textContent =
+                mode === 'ai' ? `AI (${aiDifficulty.toUpperCase()})` :
+                mode === 'local' ? 'P2 (Arrows)' : 'Friend';
+
+            document.getElementById('control-hint').textContent =
+                mode === 'local'
+                    ? 'P1: W/A/S/D • P2: Arrow Keys • Space to serve'
+                    : 'Move mouse / drag to swing • Flick faster for power & spin';
+
+            if (mode === 'p2p') {
+                document.getElementById('p2p-hud-badge').classList.remove('hidden');
+                document.getElementById('hud-copy-room').textContent = p2pRoomCode;
+            } else {
+                document.getElementById('p2p-hud-badge').classList.add('hidden');
+            }
+
+            camera.position.set(0, 1.52, 2.55);
+            camera.lookAt(0, TABLE_H + 0.04, 0);
+            resetMatchState(false);
+        }
+
+        function returnToMenu() {
+            cleanupP2P();
+            gameMode = 'title';
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('control-hint').classList.add('hidden');
+            document.getElementById('center-prompt').classList.add('hidden');
+            document.getElementById('gameover-screen').classList.add('hidden');
+            document.getElementById('title-screen').classList.remove('hidden');
+            document.getElementById('menu-p2p').classList.add('hidden');
+            document.getElementById('menu-main').classList.remove('hidden');
+        }
+
+        // ============================================================
+        // 9. PHYSICS & AI UPDATE LOOP
+        // ============================================================
+        let netSendAccum = 0;
+
+        function updatePaddles(dt) {
+            const prevP1 = p1Pos.clone();
+            const prevP2 = p2Pos.clone();
+
+            if (gameMode === 'ai' || gameMode === 'p2p') {
+                // Smooth mouse/touch mapping to 3D paddle space
+                const targetX = pointerActive ? pointerNormX * (TABLE_W * 0.72) : 0;
+                const targetY = pointerActive
+                    ? THREE.MathUtils.clamp(TABLE_H + 0.24 + pointerNormY * 0.36, TABLE_H + 0.07, TABLE_H + 0.62)
+                    : TABLE_H + 0.22;
+                const targetZ = TABLE_L / 2 + 0.14 - (pointerActive ? Math.max(0, pointerNormY) * 0.22 : 0);
+                p1Target.set(targetX, targetY, targetZ);
+            } else if (gameMode === 'local') {
+                const spd = 2.6;
+                if (keys['KeyA']) p1Target.x -= spd * dt;
+                if (keys['KeyD']) p1Target.x += spd * dt;
+                if (keys['KeyW']) p1Target.y += spd * 0.7 * dt;
+                if (keys['KeyS']) p1Target.y -= spd * 0.7 * dt;
+                p1Target.x = THREE.MathUtils.clamp(p1Target.x, -TABLE_W * 0.7, TABLE_W * 0.7);
+                p1Target.y = THREE.MathUtils.clamp(p1Target.y, TABLE_H + 0.08, TABLE_H + 0.55);
+
+                if (keys['ArrowLeft']) p2Target.x -= spd * dt;
+                if (keys['ArrowRight']) p2Target.x += spd * dt;
+                if (keys['ArrowUp']) p2Target.y += spd * 0.7 * dt;
+                if (keys['ArrowDown']) p2Target.y -= spd * 0.7 * dt;
+                p2Target.x = THREE.MathUtils.clamp(p2Target.x, -TABLE_W * 0.7, TABLE_W * 0.7);
+                p2Target.y = THREE.MathUtils.clamp(p2Target.y, TABLE_H + 0.08, TABLE_H + 0.55);
+            }
+
+            // Smart AI Opponent
+            if (gameMode === 'ai') {
+                const diffSpeed = aiDifficulty === 'easy' ? 3.2 : aiDifficulty === 'medium' ? 5.6 : 9.2;
+                if (rallyState === 'playing' && ballVel.z < 0) {
+                    const predictedX = THREE.MathUtils.clamp(ballPos.x + ballVel.x * 0.12, -TABLE_W * 0.68, TABLE_W * 0.68);
+                    const predictedY = THREE.MathUtils.clamp(ballPos.y, TABLE_H + 0.1, TABLE_H + 0.52);
+                    p2Target.set(predictedX, predictedY, -TABLE_L / 2 - 0.12);
+                } else {
+                    p2Target.set(0, TABLE_H + 0.24, -TABLE_L / 2 - 0.12);
+                }
+                p2Pos.lerp(p2Target, Math.min(1, diffSpeed * dt));
+            } else {
+                p2Pos.lerp(p2Target, Math.min(1, 18 * dt));
+            }
+
+            p1Pos.lerp(p1Target, Math.min(1, 22 * dt));
+
+            // Compute instantaneous velocities for swing power/spin
+            p1Vel.subVectors(p1Pos, prevP1).divideScalar(Math.max(0.001, dt));
+            p2Vel.subVectors(p2Pos, prevP2).divideScalar(Math.max(0.001, dt));
+
+            // Sync 3D paddle meshes with natural tilt
+            p1PaddleMesh.position.copy(p1Pos);
+            p1PaddleMesh.rotation.set(-0.22 + THREE.MathUtils.clamp(p1Vel.y * 0.06, -0.35, 0.35), 0, THREE.MathUtils.clamp(-p1Vel.x * 0.09, -0.5, 0.5));
+
+            p2PaddleMesh.position.copy(p2Pos);
+            p2PaddleMesh.rotation.set(0.22 - THREE.MathUtils.clamp(p2Vel.y * 0.06, -0.35, 0.35), Math.PI, THREE.MathUtils.clamp(p2Vel.x * 0.09, -0.5, 0.5));
+
+            // Send P1 paddle to peer
+            if (gameMode === 'p2p' && conn && conn.open) {
+                netSendAccum += dt;
+                if (netSendAccum > 0.033) {
+                    netSendAccum = 0;
+                    conn.send({ type: 'paddle', x: p1Pos.x, y: p1Pos.y, z: p1Pos.z });
+                }
+            }
+        }
+
+        function checkPaddleCollision(paddleIndex, paddlePos, paddleVel, prevBallPos) {
+            if (hitCooldown > 0) return false;
+            const zPlane = paddlePos.z;
+            const crossed = (prevBallPos.z - zPlane) * (ballPos.z - zPlane) <= 0;
+            const distZ = Math.abs(ballPos.z - zPlane);
+
+            if (crossed || distZ < BALL_R + PADDLE_THICKNESS) {
+                const dx = ballPos.x - paddlePos.x;
+                const dy = ballPos.y - paddlePos.y;
+                if (Math.hypot(dx, dy) <= PADDLE_R + BALL_R + 0.05) {
+                    hitCooldown = 0.16;
+                    lastHitter = paddleIndex;
+                    bouncesOnSide = [0, 0];
+
+                    const dirZ = paddleIndex === 0 ? -1 : 1;
+                    const swingPower = THREE.MathUtils.clamp(Math.hypot(paddleVel.x, paddleVel.y) * 0.25, 0, 2.8);
+                    const baseSpeed = 4.9 + swingPower + (paddleIndex === 1 && gameMode === 'ai' && aiDifficulty === 'pro' ? 0.9 : 0);
+
+                    // Aim slightly based on lateral swing & paddle position
+                    const aimX = THREE.MathUtils.clamp(-ballPos.x * 0.4 + paddleVel.x * 0.22 + (Math.random() - 0.5) * 0.25, -1.8, 1.8);
+                    const liftY = THREE.MathUtils.clamp(1.65 + (TABLE_H + 0.24 - ballPos.y) * 1.8 + paddleVel.y * 0.12, 1.05, 2.6);
+
+                    ballVel.set(aimX, liftY, dirZ * baseSpeed);
+                    ballSpin.set(dirZ * -10, paddleVel.x * 2.5, 0);
+
+                    const speedKmh = ballVel.length() * 14;
+                    sound.playPaddleHit(ballVel.length());
+                    showSmashSpeed(speedKmh);
+
+                    if (gameMode === 'p2p' && paddleIndex === 0 && conn && conn.open) {
+                        conn.send({
+                            type: 'ball',
+                            px: ballPos.x, py: ballPos.y, pz: ballPos.z,
+                            vx: ballVel.x, vy: ballVel.y, vz: ballVel.z,
+                            sx: ballSpin.x, sy: ballSpin.y, sz: ballSpin.z,
+                            rallyState: 'playing',
+                            hitter: 0, b0: 0, b1: 0,
+                            speedKmh
+                        });
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function stepPhysics(dt) {
+            if (hitCooldown > 0) hitCooldown -= dt;
+
+            if (rallyState === 'point_pause') {
+                pauseTimer -= dt;
+                if (pauseTimer <= 0) {
+                    positionBallForServe();
+                }
+                return;
+            }
+
+            if (rallyState !== 'playing') return;
+
+            const subDt = dt / SUBSTEPS;
+            for (let i = 0; i < SUBSTEPS; i++) {
+                const prevPos = ballPos.clone();
+
+                // Gravity + subtle air drag + Magnus spin force
+                ballVel.y += GRAVITY * subDt;
+                ballVel.x += (ballSpin.y * ballVel.z) * 0.0025 * subDt;
+                ballVel.y += (ballSpin.x * ballVel.z) * 0.002 * subDt;
+                ballVel.multiplyScalar(1 - 0.12 * subDt);
+
+                ballPos.addScaledVector(ballVel, subDt);
+
+                // Table Bounce Check
+                const onTableX = Math.abs(ballPos.x) <= TABLE_W / 2 + BALL_R * 0.5;
+                const onTableZ = Math.abs(ballPos.z) <= TABLE_L / 2 + BALL_R * 0.5;
+                if (onTableX && onTableZ && prevPos.y >= TABLE_H + BALL_R && ballPos.y < TABLE_H + BALL_R && ballVel.y < 0) {
+                    ballPos.y = TABLE_H + BALL_R;
+                    ballVel.y = -ballVel.y * 0.89;
+                    ballVel.x *= 0.96;
+                    ballVel.z *= 0.96;
+                    sound.playTableBounce(Math.abs(ballVel.y));
+                    spawnBounceRipple(ballPos.x, ballPos.z);
+
+                    const side = ballPos.z >= 0 ? 0 : 1;
+                    bouncesOnSide[side]++;
+                    if (bouncesOnSide[side] >= 2) {
+                        awardPoint(side === 0 ? 1 : 0);
+                        return;
+                    }
+                }
+
+                // Net Collision Check
+                const nearNetZ = (prevPos.z >= 0 && ballPos.z < 0) || (prevPos.z <= 0 && ballPos.z > 0);
+                if (nearNetZ && Math.abs(ballPos.x) <= TABLE_W / 2 + NET_OVERHANG && ballPos.y < TABLE_H + NET_H + BALL_R) {
+                    sound.playNetHit();
+                    if (ballPos.y > TABLE_H + NET_H - 0.03) {
+                        // Net-cord clip: slows down and pops slightly over
+                        ballVel.z *= 0.55;
+                        ballVel.y = Math.max(0.45, Math.abs(ballVel.y) * 0.4);
+                    } else {
+                        // Solid net bounce back
+                        ballVel.z *= -0.35;
+                        ballPos.z = prevPos.z >= 0 ? 0.02 : -0.02;
+                    }
+                }
+
+                // Paddle Collisions (swept)
+                if (ballVel.z > 0) {
+                    checkPaddleCollision(0, p1Pos, p1Vel, prevPos);
+                } else if (ballVel.z < 0) {
+                    if (gameMode !== 'p2p') {
+                        checkPaddleCollision(1, p2Pos, p2Vel, prevPos);
+                    }
+                }
+
+                // Floor / Out of Bounds
+                if (ballPos.y < 0.02 || Math.abs(ballPos.z) > TABLE_L + 1.4 || Math.abs(ballPos.x) > TABLE_W + 1.5) {
+                    if (gameMode !== 'p2p' || isHost) {
+                        const side = ballPos.z >= 0 ? 0 : 1;
+                        if (lastHitter === -1) {
+                            awardPoint(1 - server);
+                        } else if (bouncesOnSide[1 - lastHitter] >= 1) {
+                            awardPoint(lastHitter);
+                        } else {
+                            awardPoint(1 - lastHitter);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
+        function updateVisuals(dt) {
+            ballMesh.position.copy(ballPos);
+
+            // Dedicated drop shadow disc directly under ball
+            const aboveTable = Math.abs(ballPos.x) <= TABLE_W / 2 && Math.abs(ballPos.z) <= TABLE_L / 2 && ballPos.y >= TABLE_H;
+            const shadowY = aboveTable ? TABLE_H + 0.002 : 0.003;
+            const height = Math.max(0, ballPos.y - shadowY);
+            ballShadowDisc.position.set(ballPos.x, shadowY, ballPos.z);
+            const shadowScale = THREE.MathUtils.clamp(1 + height * 0.85, 0.8, 2.2);
+            ballShadowDisc.scale.setScalar(shadowScale);
+            ballShadowDisc.material.opacity = THREE.MathUtils.clamp(0.48 - height * 0.35, 0.08, 0.48);
+
+            // Motion trail
+            if (rallyState === 'playing' && ballVel.length() > 3.5) {
+                trailHistory.unshift(ballPos.clone());
+                if (trailHistory.length > TRAIL_COUNT) trailHistory.pop();
+            } else if (trailHistory.length > 0) {
+                trailHistory.pop();
+            }
+            for (let i = 0; i < TRAIL_COUNT; i++) {
+                if (i < trailHistory.length) {
+                    trailMeshes[i].position.copy(trailHistory[i]);
+                    trailMeshes[i].material.opacity = (1 - i / TRAIL_COUNT) * 0.28;
+                    trailMeshes[i].material.color.setHex(isOrangeBall ? 0xfbbf24 : 0x93c5fd);
+                } else {
+                    trailMeshes[i].material.opacity = 0;
+                }
+            }
+
+            // Update bounce ripples
+            for (let i = ripples.length - 1; i >= 0; i--) {
+                const r = ripples[i];
+                r.age += dt;
+                const progress = r.age / 0.42;
+                if (progress >= 1) {
+                    scene.remove(r.mesh);
+                    r.mesh.geometry.dispose();
+                    r.mesh.material.dispose();
+                    ripples.splice(i, 1);
+                } else {
+                    r.mesh.scale.setScalar(1 + progress * 3.2);
+                    r.mesh.material.opacity = (1 - progress) * 0.65;
+                }
+            }
+
+            // Smooth Camera Motion
+            if (gameMode === 'title') {
+                titleAngle += dt * 0.16;
+                camera.position.set(Math.sin(titleAngle) * 2.9, 1.62, Math.cos(titleAngle) * 2.9);
+                camera.lookAt(0, TABLE_H + 0.06, 0);
+            } else {
+                const targetCamX = THREE.MathUtils.clamp(p1Pos.x * 0.22 + ballPos.x * 0.12, -0.55, 0.55);
+                const targetCamY = 1.5 + THREE.MathUtils.clamp((ballPos.y - TABLE_H) * 0.1, -0.05, 0.15);
+                camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, dt * 4);
+                camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetCamY, dt * 4);
+                camera.position.z = THREE.MathUtils.lerp(camera.position.z, 2.55, dt * 4);
+                camera.lookAt(ballPos.x * 0.15, TABLE_H + 0.04, 0);
+            }
+        }
+
+        // Main Animation Loop
+        let lastTime = performance.now();
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+
+            if (gameMode !== 'title') {
+                updatePaddles(dt);
+                stepPhysics(dt);
+            }
+            updateVisuals(dt);
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ============================================================
+        // 10. UI EVENT BINDINGS
+        // ============================================================
+        document.querySelectorAll('.diff-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('pill-active'));
+                btn.classList.add('pill-active');
+                aiDifficulty = btn.dataset.diff;
+                document.getElementById('diff-desc').textContent =
+                    aiDifficulty === 'easy' ? 'Relaxed pace' :
+                    aiDifficulty === 'medium' ? 'Balanced rallies' : 'Fast & aggressive';
+            });
+        });
+
+        document.getElementById('btn-play-ai').addEventListener('click', () => startMatch('ai'));
+        document.getElementById('btn-play-local').addEventListener('click', () => startMatch('local'));
+        document.getElementById('btn-open-p2p').addEventListener('click', () => {
+            document.getElementById('menu-main').classList.add('hidden');
+            document.getElementById('menu-p2p').classList.remove('hidden');
+        });
+        document.getElementById('btn-p2p-back').addEventListener('click', () => {
+            cleanupP2P();
+            document.getElementById('menu-p2p').classList.add('hidden');
+            document.getElementById('menu-main').classList.remove('hidden');
+        });
+
+        document.getElementById('btn-host-room').addEventListener('click', hostP2PRoom);
+        document.getElementById('btn-join-room').addEventListener('click', joinP2PRoom);
+        document.getElementById('btn-copy-code').addEventListener('click', () => copyText(p2pRoomCode));
+        document.getElementById('hud-copy-room').addEventListener('click', () => copyText(p2pRoomCode));
+
+        document.getElementById('btn-ball-color').addEventListener('click', () => {
+            isOrangeBall = !isOrangeBall;
+            ballMat.color.setHex(isOrangeBall ? 0xf97316 : 0xffffff);
+            document.getElementById('ball-swatch').className = isOrangeBall
+                ? 'w-3 h-3 rounded-full bg-orange-500 shadow'
+                : 'w-3 h-3 rounded-full bg-white shadow';
+            document.getElementById('ball-color-label').textContent = isOrangeBall ? 'Orange Ball' : 'White Ball';
+        });
+
+        document.getElementById('btn-mute').addEventListener('click', () => {
+            const muted = sound.toggleMute();
+            Music.setMuted(muted);
+            document.getElementById('icon-sound-on').classList.toggle('hidden', muted);
+            document.getElementById('icon-sound-off').classList.toggle('hidden', !muted);
+        });
+
+        document.getElementById('btn-restart').addEventListener('click', () => resetMatchState(true));
+        document.getElementById('btn-rematch').addEventListener('click', () => resetMatchState(true));
+        document.getElementById('btn-menu').addEventListener('click', returnToMenu);
+        document.getElementById('btn-gameover-menu').addEventListener('click', returnToMenu);
+
+        // Start animation loop on load
+        window.onload = function() {
+            lastTime = performance.now();
+            requestAnimationFrame(animate);
+        };
+    })();
+    </script>
+</body>
+</html>
